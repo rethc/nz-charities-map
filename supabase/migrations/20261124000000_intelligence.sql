@@ -37,29 +37,11 @@ revoke all on public.intel_charities from anon, authenticated;
 grant select, insert, update, delete on public.intel_runs to service_role;
 grant select, insert, update, delete on public.intel_charities to service_role;
 
--- The script uploads a whole run, then switches the pages over to it at once, so they
--- never show half of one. Earlier runs go, and with them their charities.
-create or replace function public.publish_intel_run(p_run_id bigint)
-returns integer
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  stored integer;
-begin
-  select count(*) into stored from public.intel_charities c where c.run_id = p_run_id;
-  if stored = 0 then
-    raise exception 'Run % has no charities', p_run_id using errcode = '22023';
-  end if;
-  update public.intel_runs set published = true where run_id = p_run_id;
-  if not found then
-    raise exception 'Run % does not exist', p_run_id using errcode = '22023';
-  end if;
-  delete from public.intel_runs where run_id <> p_run_id;
-  return stored;
-end;
-$$;
+-- The script uploads a whole run unpublished, then sets `published` on it. The functions below
+-- read the newest published run, so the pages go from one whole run to the next and never show
+-- half of one. The script then deletes the run before, a few hundred charities at a time: a
+-- statement that arrives through the API has a few seconds, and deleting a run's 29,000
+-- charities in one doesn't fit (see 20261201000000_intelligence_publish.sql).
 
 -- Every charity's measures in one answer (about 1 MB compressed): the pages sort, filter
 -- and compare in the browser. Null before the first run.
@@ -122,9 +104,7 @@ $$;
 
 -- Supabase grants EXECUTE on new functions to anon/authenticated by default,
 -- so revoke first and then grant precisely.
-revoke execute on function public.publish_intel_run(bigint) from public, anon, authenticated;
 revoke execute on function public.get_intel_snapshot() from public, anon;
 revoke execute on function public.get_intel_charity(text) from public, anon;
-grant execute on function public.publish_intel_run(bigint) to service_role;
 grant execute on function public.get_intel_snapshot() to authenticated;
 grant execute on function public.get_intel_charity(text) to authenticated;

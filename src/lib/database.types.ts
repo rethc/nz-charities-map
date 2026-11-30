@@ -186,11 +186,6 @@ export type Database = {
         Args: { p_cc: string }
         Returns: Json
       }
-      /** Service role only (scripts/intelligence.py): switches the pages to a run it has uploaded. */
-      publish_intel_run: {
-        Args: { p_run_id: number }
-        Returns: number
-      }
     }
     Enums: { [_ in never]: never }
     CompositeTypes: { [_ in never]: never }

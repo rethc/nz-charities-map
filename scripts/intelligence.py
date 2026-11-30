@@ -106,7 +106,9 @@ LINKS_SHOWN = 8
 # Names on more boards than this are left out of the shared-board count: almost always several
 # people with one common name, or a professional trustee.
 COMMON_NAME_BOARDS = 40
-UPLOAD_BATCH = 500
+# Charities sent to Supabase, or deleted from it, in one request. A statement that arrives through
+# its API has a few seconds to finish, and a whole run of 29,000 in one statement doesn't.
+BATCH = 500
 
 # The signals: where "worth a look" and "priority" start. `floor` is what else must hold, so a
 # large ratio on small money doesn't count. The admin pages show these beside each measure.
@@ -911,16 +913,48 @@ def save_feed(feed: Feed, path: Path) -> None:
                    "fetched": feed.fetched}, fh, separators=(",", ":"))
 
 
-def store(sb, meta: dict[str, Any], rows: list[dict[str, Any]]) -> int:
-    """Upload a whole run, then switch the pages over to it at once."""
-    run_id = int(time.time())
-    sb.table("intel_runs").delete().eq("published", False).execute()  # what a failed run left behind
-    sb.table("intel_runs").insert({"run_id": run_id, "as_of": meta["as_of"], "meta": meta}).execute()
+def remove_run(sb, run_id: int) -> None:
+    """Delete a run and its charities, a batch at a time.
+
+    Deleting the run alone would take its charities with it, but in one statement, which runs
+    out of time: that is how the weekly run failed once there was an earlier run to replace."""
     from postgrest.types import ReturnMethod
 
-    for batch in sc.chunks(rows, UPLOAD_BATCH):
+    # Off the pages first, so none reads a run that is part gone.
+    sb.table("intel_runs").update({"published": False}, returning=ReturnMethod.minimal).eq("run_id", run_id).execute()
+    after = None
+    while True:
+        page = sb.table("intel_charities").select("cc_number").eq("run_id", run_id)
+        if after:
+            page = page.gt("cc_number", after)
+        ccs = [r["cc_number"] for r in page.order("cc_number").limit(BATCH).execute().data]
+        if not ccs:
+            break
+        (sb.table("intel_charities").delete(returning=ReturnMethod.minimal).eq("run_id", run_id)
+         .gte("cc_number", ccs[0]).lte("cc_number", ccs[-1]).execute())
+        after = ccs[-1]
+    sb.table("intel_runs").delete(returning=ReturnMethod.minimal).eq("run_id", run_id).execute()
+
+
+def store(sb, meta: dict[str, Any], rows: list[dict[str, Any]]) -> int:
+    """Upload a whole run, switch the pages over to it at once, then delete the run before it."""
+    from postgrest.types import ReturnMethod
+
+    run_id = int(time.time())
+    runs = sb.table("intel_runs").select("run_id,published").order("run_id", desc=True).execute().data
+    live = next((r["run_id"] for r in runs if r["published"]), None)  # the run the pages show now
+    for r in runs:
+        if r["run_id"] != live:
+            remove_run(sb, r["run_id"])  # what a run that failed left behind
+    sb.table("intel_runs").insert({"run_id": run_id, "as_of": meta["as_of"], "meta": meta},
+                                  returning=ReturnMethod.minimal).execute()
+    for batch in sc.chunks(rows, BATCH):
         sb.table("intel_charities").insert([{**r, "run_id": run_id} for r in batch], returning=ReturnMethod.minimal).execute()
-    return sb.rpc("publish_intel_run", {"p_run_id": run_id}).execute().data
+    # The pages read the newest published run, so this one small statement switches them over.
+    sb.table("intel_runs").update({"published": True}, returning=ReturnMethod.minimal).eq("run_id", run_id).execute()
+    if live is not None:
+        remove_run(sb, live)
+    return len(rows)
 
 
 def write_summary(meta: dict[str, Any]) -> None:
