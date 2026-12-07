@@ -27,6 +27,9 @@ interface Feature {
   geometry: { type: 'Polygon'; coordinates: Position[][] } | { type: 'MultiPolygon'; coordinates: Position[][][] }
 }
 
+/** Tells Stats NZ who is asking: the job, and this project's page. */
+const HEADERS = { 'User-Agent': 'nz-charities-map-areas/1.0 (+https://github.com/rethc/nz-charities-map)' }
+
 async function download(layer: { service: string; code: string; name: string }, simplify: number): Promise<Feature[]> {
   const params = new URLSearchParams({
     where: '1=1',
@@ -36,7 +39,7 @@ async function download(layer: { service: string; code: string; name: string }, 
     geometryPrecision: '5',
     f: 'geojson',
   })
-  const res = await fetch(`${SERVICES}/${layer.service}/FeatureServer/0/query?${params}`)
+  const res = await fetch(`${SERVICES}/${layer.service}/FeatureServer/0/query?${params}`, { headers: HEADERS })
   if (!res.ok) throw new Error(`${layer.service}: HTTP ${res.status}`)
   const json = (await res.json()) as { features?: Feature[]; exceededTransferLimit?: boolean }
   if (!json.features?.length || json.exceededTransferLimit) throw new Error(`${layer.service}: incomplete download`)

@@ -151,6 +151,8 @@ test('reports a LINZ failure without leaking the key', async () => {
   assert.equal(res.status, 200)
   assert.ok(!text.includes('linz-secret-key'))
   assert.match(JSON.parse(text).notice, /LINZ lookup failed/)
+  // Half an answer isn't kept: asking again within 5 minutes tries LINZ again.
+  assert.equal(res.headers.get('cache-control'), 'private, no-store')
 })
 
 test('explains a rejected LINZ key', async () => {
@@ -165,6 +167,28 @@ test('returns 502 when every geocoder fails', async () => {
     return defaultRoute(url, init)
   }
   assert.equal((await call('12 Jackson Street, Petone')).status, 502)
+})
+
+test('tells LINZ and Photon which project is asking, and never an email address', async () => {
+  const seen = new Map<string, Headers>()
+  route = (url, init) => {
+    seen.set(url.hostname, new Headers(init?.headers))
+    return defaultRoute(url, init)
+  }
+  try {
+    // The contact address is for the Charities Register's data feed only, even if it is set here
+    // (or under the name this function used to read).
+    process.env.REGISTER_CONTACT = 'someone@example.org'
+    process.env.GEOCODER_CONTACT = 'someone@example.org'
+    await call('12 Jackson Street, Petone')
+    for (const host of ['data.linz.govt.nz', 'photon.komoot.io']) {
+      assert.equal(seen.get(host)?.get('from'), null)
+      assert.equal(seen.get(host)?.get('user-agent'), 'nz-charities-map-geocode/1.0 (+https://github.com/rethc/nz-charities-map)')
+    }
+  } finally {
+    delete process.env.REGISTER_CONTACT
+    delete process.env.GEOCODER_CONTACT
+  }
 })
 
 test('flags PO Boxes and skips LINZ for them', async () => {

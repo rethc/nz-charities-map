@@ -45,7 +45,7 @@ Usage
   uv run scripts/return_checks.py --dry-run out.json  # check, and write the findings to a file
 
 Environment: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (not needed with --dry-run);
-GEOCODER_CONTACT names you in the User-Agent, as for the sync.
+REGISTER_CONTACT, your email address, goes with every request to the feed, as for the sync.
 """
 
 from __future__ import annotations
@@ -161,7 +161,8 @@ def add_months(day: date, months: int) -> date:
     year, month = divmod(day.month - 1 + months, 12)
     year, month = day.year + year, month + 1
     last = calendar.monthrange(year, month)[1]
-    month_end = day.day == calendar.monthrange(day.year, day.month)[1]
+    # 28 February is February's last day even in a leap year: it is how the balance date is written.
+    month_end = day.day == calendar.monthrange(day.year, day.month)[1] or (day.month, day.day) == (2, 28)
     return date(year, month, last if month_end else min(day.day, last))
 
 
@@ -636,9 +637,7 @@ def main(argv: list[str] | None = None) -> int:
     today = date.fromisoformat(args.today) if args.today else datetime.now(UTC).date()
     window_start = date(today.year - YEARS_BACK, 1, 1)
     sb = None if args.dry_run else sc.make_supabase()  # fail fast on missing settings
-    contact = os.environ.get("GEOCODER_CONTACT", "https://github.com/rethc/nz-charities-map").strip()
-    with httpx.Client(timeout=120, headers={
-        "User-Agent": f"Mozilla/5.0 (compatible; nz-charities-map-return-checks/1.0; +{contact})"}) as client:
+    with sc.http_client("return-checks", timeout=120) as client:
         orgs, returns = fetch(client, window_start)
     log.info("Read %s registered charities and %s returns for years ending since %s", len(orgs), len(returns), window_start)
     if len(orgs) < MIN_CHARITIES:

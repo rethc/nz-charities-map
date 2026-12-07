@@ -58,7 +58,7 @@ With `--dry-run .intel-preview`, `npm run dev` shows the pages from those files 
 see "Intelligence" in the README.
 
 Environment: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (not needed with --dry-run);
-GEOCODER_CONTACT names you in the User-Agent, as for the sync.
+REGISTER_CONTACT, your email address, goes with every request to the feed, as for the sync.
 """
 
 from __future__ import annotations
@@ -252,6 +252,11 @@ def funds_of(r: dict[str, Any]) -> tuple[float | None, str | None]:
     if net is not None:
         return net, "net_assets"
     cash = num(r.get("TotalCashBalancesHeld"))
+    if not cash and tier_of(r) == 4:
+        # The newest Tier 4 form has no resources, and puts the cash held in one of two columns,
+        # leaving the other at 0: most often this one, with a 0 in the column read above.
+        bank = num(r.get("CashAndBankBalances"))
+        cash = bank if bank is not None else cash
     return (cash, "cash") if cash is not None else (None, None)
 
 
@@ -989,9 +994,7 @@ def main(argv: list[str] | None = None) -> int:
         feed = load_feed(raw)
         log.info("Read the feed from %s (fetched %s)", raw, feed.fetched)
     else:
-        contact = os.environ.get("GEOCODER_CONTACT", "https://github.com/rethc/nz-charities-map").strip()
-        with httpx.Client(timeout=120, headers={
-            "User-Agent": f"Mozilla/5.0 (compatible; nz-charities-map-intelligence/1.0; +{contact})"}) as client:
+        with sc.http_client("intelligence", timeout=120) as client:
             feed = fetch(client, today)
         if raw:
             save_feed(feed, raw)

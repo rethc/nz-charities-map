@@ -6,9 +6,12 @@ name: Intelligence
 
 on:
   schedule:
-    # Weekly, Sunday 19:00 UTC = Monday 07:00 NZST / 08:00 NZDT: an hour after the annual
-    # return checks, whose findings each charity's profile also shows.
-    - cron: "0 19 * * 0"
+    # Weekly, in the small hours of Monday in New Zealand, when the register is quiet.
+    # GitHub cron is UTC and ignores daylight saving:
+    # Sunday 13:00 UTC = Monday 02:00 NZDT (summer) / 01:00 NZST (winter).
+    # An hour after the annual return checks, whose findings each charity's profile also shows,
+    # and an hour before the nightly sync, so one job reads the register at a time.
+    - cron: "0 13 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -26,7 +29,10 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      GEOCODER_CONTACT: ${{ vars.GEOCODER_CONTACT || format('https://github.com/{0}', github.repository) }}
+      # Optional: an email address sent to the Charities Register's data feed, and nowhere else,
+      # so its operator can get in touch. A secret, so it never shows in this repository's
+      # public logs.
+      REGISTER_CONTACT: ${{ secrets.REGISTER_CONTACT }}
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v7

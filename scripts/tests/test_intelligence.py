@@ -302,6 +302,12 @@ def test_funds_follow_the_tier():
     assert it.funds_of(ret("2025-03-31", tier=3, net=40_000)) == (40_000, "net_assets")
     assert it.funds_of(ret("2025-03-31", tier=4, net=None, TotalResourcesLessCommittments=7_000)) == (7_000, "resources")
     assert it.funds_of(ret("2025-03-31", tier=4, net=None, TotalCashBalancesHeld=3_000)) == (3_000, "cash")
+    # The newest Tier 4 form, as the feed has it: the cash in one column and a 0 in the other.
+    assert it.funds_of(ret("2025-03-31", tier=4, net=None, TotalCashBalancesHeld=0, CashAndBankBalances=902_341)) == (902_341, "cash")
+    assert it.funds_of(ret("2025-03-31", tier=4, net=None, TotalCashBalancesHeld=0, CashAndBankBalances=0)) == (0, "cash")
+    assert it.funds_of(ret("2025-03-31", tier=4, net=None, TotalCashBalancesHeld=0)) == (0, "cash")
+    # Cash in the bank isn't what a charity that reports net assets holds.
+    assert it.funds_of(ret("2025-03-31", tier=3, net=None, CashAndBankBalances=5_000)) == (None, None)
     assert it.funds_of(ret("2025-03-31", tier=2, net=None, TotalAssets=10, TotalLiabilities=4)) == (6, "net_assets")
     assert it.funds_of(ret("2025-03-31", tier=4, net=None)) == (None, None)
 

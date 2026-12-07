@@ -40,7 +40,10 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       LINZ_API_KEY: ${{ secrets.LINZ_API_KEY }}
-      GEOCODER_CONTACT: ${{ vars.GEOCODER_CONTACT || format('https://github.com/{0}', github.repository) }}
+      # Optional: an email address sent to the Charities Register's data feed, and nowhere else,
+      # so its operator can get in touch. A secret, so it never shows in this repository's
+      # public logs.
+      REGISTER_CONTACT: ${{ secrets.REGISTER_CONTACT }}
       GEOCODERS: ${{ vars.GEOCODERS || 'linz,photon' }}
       PYTHONUNBUFFERED: "1"
     steps:

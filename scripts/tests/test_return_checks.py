@@ -30,6 +30,7 @@ def ret(year_ended, tier=4, spent=50_000, status=rc.PUBLISHED, rid=None, **figur
     (date(2025, 3, 31), date(2025, 9, 30)),   # a month's end stays a month's end
     (date(2025, 2, 28), date(2025, 8, 31)),   # as on the register: 28 February is due 31 August
     (date(2024, 2, 29), date(2024, 8, 31)),
+    (date(2024, 2, 28), date(2024, 8, 31)),   # a 28 February balance date in a leap year: still 31 August
     (date(2025, 6, 30), date(2025, 12, 31)),
     (date(2025, 1, 15), date(2025, 7, 15)),
 ])

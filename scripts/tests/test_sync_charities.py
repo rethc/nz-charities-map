@@ -362,6 +362,70 @@ def test_request_json_timeout_becomes_provider_error():
 
 
 # ---------------------------------------------------------------------------
+# Who is asking: every request names the project. Only the register's feed is told who runs it.
+# ---------------------------------------------------------------------------
+
+def test_only_the_registers_feed_gets_the_contact_address(monkeypatch):
+    monkeypatch.setenv("REGISTER_CONTACT", " mailto:someone@example.org\n")  # as pasted into a secret
+    monkeypatch.setenv("LINZ_API_KEY", "linz-key")
+    seen: dict[str, httpx.Headers] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.host] = request.headers
+        if request.url.host == sc.ODATA_HOST:
+            return httpx.Response(200, json={"d": {"results": []}})
+        return httpx.Response(200, json=[] if "nominatim" in request.url.host else {"features": []})
+
+    client = sc.http_client("sync", transport=httpx.MockTransport(handler))
+    assert sc.fetch_group_numbers(client) == {}
+    chain = sc.build_geocoder(client, ["linz", "photon", "nominatim"])
+    addr = sc.clean_address("12 Jackson Street", "", "Petone", "Lower Hutt", "5012")
+    for provider in chain.providers:
+        provider.geocode(addr)
+
+    register = seen.pop(sc.ODATA_HOST)
+    assert register["from"] == "someone@example.org"
+    assert register["user-agent"] == f"Mozilla/5.0 (compatible; nz-charities-map-sync/1.0; +{sc.PROJECT_URL}; someone@example.org)"
+    # The geocoders are told which project is asking, and nothing about who runs it.
+    assert set(seen) == {"data.linz.govt.nz", "photon.komoot.io", "nominatim.openstreetmap.org"}
+    for headers in seen.values():
+        assert "from" not in headers and "example.org" not in headers["user-agent"]
+    assert seen["data.linz.govt.nz"]["user-agent"] == f"Mozilla/5.0 (compatible; nz-charities-map-sync/1.0; +{sc.PROJECT_URL})"
+    assert seen["photon.komoot.io"]["user-agent"] == f"nz-charities-map-sync/1.0 (+{sc.PROJECT_URL})"
+
+
+def test_the_contact_address_does_not_follow_a_redirect_away_from_the_register(monkeypatch):
+    monkeypatch.setenv("REGISTER_CONTACT", "someone@example.org")
+    seen: dict[str, httpx.Headers] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.host] = request.headers
+        if request.url.host == sc.ODATA_HOST:
+            return httpx.Response(302, headers={"Location": "https://elsewhere.example/feed"})
+        return httpx.Response(200, json={"d": {"results": []}})
+
+    client = sc.http_client("sync", transport=httpx.MockTransport(handler), follow_redirects=True)
+    client.get(f"{sc.ODATA_BASE}/Organisations")
+    assert seen[sc.ODATA_HOST]["from"] == "someone@example.org"
+    assert "from" not in seen["elsewhere.example"]
+    assert seen["elsewhere.example"]["user-agent"] == f"Mozilla/5.0 (compatible; nz-charities-map-sync/1.0; +{sc.PROJECT_URL})"
+
+
+@pytest.mark.parametrize("value", ["", "https://example.org/about", "someone at example", "sömeone@example.org"])
+def test_the_feed_is_told_only_the_project_without_an_email_address(monkeypatch, value):
+    monkeypatch.setenv("REGISTER_CONTACT", value)
+    seen: list[httpx.Headers] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(200, json={"d": {"results": []}})
+
+    sc.http_client("intelligence", transport=httpx.MockTransport(handler)).get(f"{sc.ODATA_BASE}/Organisations")
+    assert "from" not in seen[0]
+    assert seen[0]["user-agent"] == f"Mozilla/5.0 (compatible; nz-charities-map-intelligence/1.0; +{sc.PROJECT_URL})"
+
+
+# ---------------------------------------------------------------------------
 # Scoring and decisions
 # ---------------------------------------------------------------------------
 
@@ -460,6 +524,14 @@ def test_chain_disables_provider_on_auth_error_and_caches():
     chain.geocode(sc.clean_address("2 Test Street", "", "", "Wellington", ""))
     chain.geocode(sc.clean_address("2 Test Street", "", "", "Wellington", ""))  # cached
     assert linz.calls == 1 and "linz" in chain.disabled
+
+
+def test_chain_keeps_an_overseas_address_apart_from_the_same_street_here():
+    here = sc.GeocodeOutcome("SUCCESS", 173.2, -41.3, None, "linz", 1.0, "address")
+    chain = sc.GeocoderChain([FakeProvider("linz", result=here)], photon=None)
+    assert chain.geocode(sc.clean_address("12 Queen St", "", "", "Richmond", "")) is here
+    overseas = chain.geocode(sc.clean_address("12 Queen St", "", "", "Richmond", "", "Australia"))
+    assert overseas.reason == "Street address is outside New Zealand (Australia)" and not overseas.has_point
 
 
 def test_po_box_and_overseas_reasons():

@@ -10,15 +10,12 @@ Netlify, OpenFreeMap and LINZ.
 
 ```
 Charities Services OData ──► GitHub Actions, nightly ──────────────► Supabase Postgres + PostGIS
- (the public register)       scripts/sync\_charities.py                  │ RLS, RPCs, Auth, Storage
+ (the public register)       scripts/sync_charities.py                  │ RLS, RPCs, Auth, Storage
                              clean address → LINZ → Photon              │
-                             SUCCESS / NEEDS\_REVIEW                     ├──► public map  (/)
+                             SUCCESS / NEEDS_REVIEW                     ├──► public map  (/)
                                                                         │    Vite + React 19 + MapLibre 6 on Netlify
                                                                         └──► admin triage (/admin/triage)
                                                                              Supabase Auth + Netlify Function geocoder
-```
-
-&#x20;
 ```
 
 ## Pages for search engines
@@ -120,6 +117,30 @@ To try the pages with no database: `uv run scripts/intelligence.py --dry-run .in
 then `npm run dev` and open `http://localhost:5173/admin/intelligence`. The dev server serves that
 folder to the pages with no sign-in; it is never part of a build, and never in git. Add
 `--raw feed.json.gz` to keep the feed in a file and skip the download next time.
+
+## When the jobs run, and how they say who they are
+
+The jobs read the register in the small hours, New Zealand time, when it is quiet. GitHub's
+clock is UTC and ignores daylight saving, so each job runs an hour later in summer:
+
+| Job | When (UTC) | In New Zealand |
+| --- | --- | --- |
+| Annual return checks | Sunday 12:00 | Monday, midnight (1am in summer) |
+| Intelligence | Sunday 13:00 | Monday, 1am (2am in summer) |
+| Sync | Every day 14:00 | 2am (3am in summer) |
+| Full sync | Saturday 15:30 | Sunday, 3:30am (4:30am in summer) |
+
+Every request names this project in its `User-Agent` header. Requests to the Charities Register's
+data feed can also carry an email address, so that its operator can write to you rather than
+block a job. Save it as `REGISTER_CONTACT`:
+
+* **GitHub:** Settings → Secrets and variables → Actions → New repository secret. A secret, not
+  a variable: this repository's Action logs are public, and a secret is hidden in them.
+* **Your own computer:** `setx REGISTER_CONTACT you@example.org`, then open a new terminal.
+
+The address then goes in the `User-Agent` and `From` headers of requests to the data feed
+(`www.odata.charities.govt.nz`), and nowhere else: not to LINZ, Photon, Stats NZ or the register's
+website, and it is not part of the site that visitors load.
 
 ## Data licences
 

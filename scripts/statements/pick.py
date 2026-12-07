@@ -56,8 +56,7 @@ def main() -> int:
     today = datetime.now(UTC).date()
     window_start = date(today.year - rc.YEARS_BACK, 1, 1)
 
-    with httpx.Client(timeout=120, headers={
-            "User-Agent": "Mozilla/5.0 (compatible; nz-charities-map-statement-review/1.0; +https://github.com/rethc/nz-charities-map)"}) as client:
+    with sc.http_client("statement-review", timeout=120) as client:
         orgs, returns = rc.fetch(client, window_start)
         since = sc.odata_datetime_literal(datetime(window_start.year, 1, 1, tzinfo=UTC))
         extra = {r["AnnualReturnId"]: r for r in rc.paced(sc.fetch_keyset(

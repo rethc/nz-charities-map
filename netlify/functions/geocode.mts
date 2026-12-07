@@ -11,7 +11,6 @@
  * "Functions". Values in netlify.toml do not reach functions):
  *   SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY   the VITE_-prefixed names work too
  *   LINZ_API_KEY                             optional; without it, Photon only
- *   GEOCODER_CONTACT                         email address sent to Photon
  *   LINZ_ADDRESS_LAYER                       defaults to 123113
  */
 
@@ -74,6 +73,12 @@ function env(...names: string[]): string | undefined {
   return undefined
 }
 
+/** Sent to LINZ and Photon: who is asking (the job, and this project's page). No one's email address. */
+const GEOCODER_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'nz-charities-map-geocode/1.0 (+https://github.com/rethc/nz-charities-map)',
+}
+
 function json(body: unknown, status = 200, cacheControl = 'private, no-store'): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -134,7 +139,8 @@ export default async function handler(req: Request): Promise<Response> {
       ...(notices.length ? { notice: notices.join(' ') } : {}),
     },
     200,
-    'private, max-age=300',
+    // Results from a lookup that failed aren't kept, so trying again asks again.
+    linz === null || photon === null ? 'private, no-store' : 'private, max-age=300',
   )
 }
 
@@ -312,7 +318,7 @@ async function linzQuery(key: string, filter: string, count: number): Promise<Ca
     `cql_filter=${encodeURIComponent(filter)}`,
   ].join('&')
   const res = await fetch(`https://data.linz.govt.nz/services;key=${encodeURIComponent(key)}/wfs?${params}`, {
-    headers: { Accept: 'application/json' },
+    headers: GEOCODER_HEADERS,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (res.status === 401 || res.status === 403) throw new Error('LINZ rejected the API key')
@@ -362,9 +368,8 @@ function fixAxisOrder(a: number, b: number): LonLat | null {
 
 async function searchPhoton(q: string): Promise<Candidate[]> {
   const params = new URLSearchParams({ q, limit: '8', lang: 'en', bbox: '165.8,-47.4,178.9,-34.0' })
-  const contact = env('GEOCODER_CONTACT')
   const res = await fetch(`https://photon.komoot.io/api/?${params}`, {
-    headers: { Accept: 'application/json', 'User-Agent': `nz-charities-map/1.0${contact ? ` (${contact})` : ''}` },
+    headers: GEOCODER_HEADERS,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!res.ok) throw new Error(`Photon HTTP ${res.status}`)

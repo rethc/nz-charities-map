@@ -6,8 +6,10 @@ name: Annual return checks
 
 on:
   schedule:
-    # Weekly, Sunday 18:00 UTC = Monday 06:00 NZST / 07:00 NZDT.
-    - cron: "0 18 * * 0"
+    # Weekly, in the small hours of Monday in New Zealand, when the register is quiet.
+    # GitHub cron is UTC and ignores daylight saving:
+    # Sunday 12:00 UTC = Monday 01:00 NZDT (summer) / 00:00 NZST (winter).
+    - cron: "0 12 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -24,7 +26,10 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      GEOCODER_CONTACT: ${{ vars.GEOCODER_CONTACT || format('https://github.com/{0}', github.repository) }}
+      # Optional: an email address sent to the Charities Register's data feed, and nowhere else,
+      # so its operator can get in touch. A secret, so it never shows in this repository's
+      # public logs.
+      REGISTER_CONTACT: ${{ secrets.REGISTER_CONTACT }}
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v7

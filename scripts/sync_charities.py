@@ -32,7 +32,8 @@ Environment
   SUPABASE_SERVICE_ROLE_KEY    service_role JWT or a new-style sb_secret_… key (never ship to a browser)
   LINZ_API_KEY                 free LINZ Data Service key — strongly recommended
   GEOCODERS                    provider order, default "linz,photon" (add "nominatim" to opt in)
-  GEOCODER_CONTACT             email or URL identifying you in User-Agent headers
+  REGISTER_CONTACT             your email address, sent to the Charities Register's data feed only
+                               (User-Agent and From) so its operator can reach you; never to a geocoder
   LINZ_ADDRESS_LAYER           default 123113 (NZ Addresses; 105689 was deprecated in March 2026)
   SECTOR_NAMES_JSON            optional {"<MainSectorId>": "<name>"} override for the sector lookup
 """
@@ -742,6 +743,48 @@ def address_from_row(row: dict[str, Any]) -> CleanAddress:
 # HTTP helpers
 # ---------------------------------------------------------------------------
 
+# This project's page. Every request names it, so a service's operator can see who is asking.
+PROJECT_URL = "https://github.com/rethc/nz-charities-map"
+ODATA_HOST = httpx.URL(ODATA_BASE).host
+
+
+def contact_email() -> str | None:
+    """The email address in REGISTER_CONTACT, or None if it holds anything else."""
+    value = os.environ.get("REGISTER_CONTACT", "").strip().removeprefix("mailto:")
+    return value if value.isascii() and _EMAIL_RE.fullmatch(value) else None
+
+
+def user_agent(job: str, *, plain: bool = False, email: str | None = None) -> str:
+    """Names the job and this project's page, and an email address when one is given.
+
+    `plain` leaves off the browser-style opening: the geocoders ask for an app's own name."""
+    who = f"+{PROJECT_URL}; {email}" if email else f"+{PROJECT_URL}"
+    name = f"nz-charities-map-{job}/1.0"
+    return f"{name} ({who})" if plain else f"Mozilla/5.0 (compatible; {name}; {who})"
+
+
+def http_client(job: str, **options: Any) -> httpx.Client:
+    """A client whose every request says who is asking: the job, and this project's page.
+
+    Requests to the Charities Register's data feed, and no others, also carry the email address
+    in REGISTER_CONTACT, so the register's operator can write rather than block the job. It goes
+    in User-Agent and in From, the header meant for whoever runs an automated client (RFC 9110,
+    section 10.1.2). LINZ, Photon and Nominatim never see it."""
+    if os.environ.get("REGISTER_CONTACT", "").strip() and not contact_email():
+        # The value itself stays out of the log: Action logs are public.
+        log.warning("REGISTER_CONTACT isn't an email address, so requests name only %s", PROJECT_URL)
+
+    def address(request: httpx.Request) -> None:
+        email = contact_email() if request.url.host == ODATA_HOST else None
+        if email:
+            request.headers["User-Agent"] = user_agent(job, email=email)
+            request.headers["From"] = email
+        elif "From" in request.headers:  # redirected away from the register: the address stays behind
+            del request.headers["From"]
+            request.headers["User-Agent"] = user_agent(job)
+
+    return httpx.Client(headers={"User-Agent": user_agent(job)}, event_hooks={"request": [address]}, **options)
+
 
 class ProviderError(Exception):
     """A geocoder or API call failed in a way worth recording."""
@@ -1293,7 +1336,10 @@ class GeocoderChain:
         self._lock = threading.Lock()
 
     def _key(self, addr: CleanAddress) -> tuple[Any, ...]:
-        return (norm_road(addr.street), norm_place(addr.suburb), norm_place(addr.city), addr.postcode)
+        # Everything the outcome depends on: the same street and town overseas, or as a PO Box or
+        # a corner, gets its own answer and its own reason.
+        return (norm_road(addr.street), norm_place(addr.suburb), norm_place(addr.city), addr.postcode,
+                addr.overseas_country, addr.po_box, addr.corner)
 
     def geocode(self, addr: CleanAddress) -> GeocodeOutcome:
         key = self._key(addr)
@@ -1372,8 +1418,8 @@ def _rank(outcome: GeocodeOutcome) -> float:
     return outcome.score + {"address": 0.1, "street": 0.05}.get(outcome.precision or "", 0.0)
 
 
-def build_geocoder(client: httpx.Client, names: list[str], contact: str) -> GeocoderChain:
-    user_agent = f"nz-charities-map-sync/1.0 (+{contact})"
+def build_geocoder(client: httpx.Client, names: list[str]) -> GeocoderChain:
+    agent = user_agent("sync", plain=True)
     providers: list[Geocoder] = []
     photon: PhotonGeocoder | None = None
     for name in names:
@@ -1384,10 +1430,10 @@ def build_geocoder(client: httpx.Client, names: list[str], contact: str) -> Geoc
             else:
                 log.warning("LINZ_API_KEY not set — skipping LINZ (results will be less precise)")
         elif name == "photon":
-            photon = PhotonGeocoder(client, user_agent)
+            photon = PhotonGeocoder(client, agent)
             providers.append(photon)
         elif name == "nominatim":
-            providers.append(NominatimGeocoder(client, user_agent))
+            providers.append(NominatimGeocoder(client, agent))
         elif name and name != "none":
             raise SystemExit(f"Unknown geocoder '{name}' (expected linz, photon, nominatim)")
     return GeocoderChain(providers, photon)
@@ -1639,13 +1685,12 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.monotonic()
     deadline = started + args.time_budget_minutes * 60
-    contact = os.environ.get("GEOCODER_CONTACT", "https://github.com/your-org/nz-charities-map")
-    http = httpx.Client(
+    http = http_client(
+        "sync",
         timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=30.0),
-        headers={"User-Agent": f"Mozilla/5.0 (compatible; nz-charities-map-sync/1.0; +{contact})"},
         follow_redirects=True,
     )
-    chain = build_geocoder(http, [g.strip().lower() for g in args.geocoders.split(",")], contact)
+    chain = build_geocoder(http, [g.strip().lower() for g in args.geocoders.split(",")])
     stats = RunStats()
     sb = None if args.dry_run else make_supabase()
     run_id: int | None = None
